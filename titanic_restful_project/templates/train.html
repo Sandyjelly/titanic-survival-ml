@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>模型訓練 - Titanic</title>
+    <style>
+        body { font-family: Arial, "Microsoft JhengHei", sans-serif; margin: 30px; color: #222; }
+        h1 { margin-bottom: 6px; }
+        .navbar { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 24px; padding-bottom: 14px; border-bottom: 2px solid #eee; }
+        .navbar a { padding: 8px 14px; background: #f2f2f2; border-radius: 6px; color: #333; text-decoration: none; font-size: 14px; }
+        .navbar a.active { background: #1565c0; color: #fff; }
+        .card { border: 1px solid #e0e0e0; border-radius: 10px; padding: 20px; margin-bottom: 20px; box-shadow: 0 1px 3px rgba(0,0,0,.05); }
+        label { display: block; margin: 10px 0 4px; font-weight: bold; font-size: 14px; }
+        select { padding: 8px; width: 260px; border: 1px solid #ccc; border-radius: 6px; }
+        button { margin-top: 18px; padding: 12px 28px; font-size: 16px; border: none; border-radius: 8px;
+                 background: #1565c0; color: #fff; cursor: pointer; }
+        button:disabled { background: #90a4ae; cursor: not-allowed; }
+        .hint { color: #666; font-size: 13px; margin-top: 6px; }
+
+        /* 訓練進度 / 完成的視覺回饋 */
+        #status { display: none; margin-top: 18px; padding: 14px 18px; border-radius: 8px; font-size: 15px; }
+        #status.running { display: block; background: #fff8e1; border: 1px solid #ffe082; color: #8d6e00; }
+        #status.done    { display: block; background: #e8f5e9; border: 1px solid #a5d6a7; color: #1b5e20; }
+        #status.error   { display: block; background: #ffebee; border: 1px solid #ef9a9a; color: #b71c1c; }
+        .spinner { display: inline-block; width: 16px; height: 16px; border: 3px solid #ffe082;
+                   border-top-color: #f9a825; border-radius: 50%; animation: spin 0.8s linear infinite; vertical-align: middle; margin-right: 8px; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        table { border-collapse: collapse; width: 100%; margin-top: 10px; }
+        th, td { border: 1px solid #ddd; padding: 8px 10px; font-size: 14px; text-align: left; }
+        th { background: #f5f5f5; }
+        .metrics { display: flex; flex-wrap: wrap; gap: 14px; }
+        .metric { flex: 1; min-width: 130px; text-align: center; background: #f5f7fa; border-radius: 8px; padding: 14px; }
+        .metric .value { font-size: 26px; font-weight: bold; color: #1565c0; }
+        .metric .name { font-size: 13px; color: #555; margin-top: 4px; }
+        .bar-track { background: #eee; border-radius: 4px; height: 14px; width: 100%; overflow: hidden; }
+        .bar-fill { background: #42a5f5; height: 100%; }
+        .cm { display: inline-grid; grid-template-columns: auto auto auto; gap: 2px; margin-top: 8px; }
+        .cm div { padding: 10px 16px; text-align: center; font-size: 14px; }
+        .cm .lab { background: #f5f5f5; font-weight: bold; }
+        .cm .cell { background: #e3f2fd; font-weight: bold; }
+        code { background: #f5f5f5; padding: 2px 6px; border-radius: 4px; }
+    </style>
+</head>
+
+<body>
+    <h1>模型訓練</h1>
+    <p class="hint">使用資料庫中的 Titanic 資料，一鍵訓練生存預測模型，並自動調整超參數 (GridSearchCV)。</p>
+
+    <nav class="navbar">
+        <a href="/">乘客資料 (CRUD)</a>
+        <a href="/ml/eda">資料分析視覺化</a>
+        <a href="/ml/train" class="active">模型訓練</a>
+        <a href="/ml/predict">生存預測</a>
+    </nav>
+
+    <div class="card">
+        <label for="modelSelect">選擇演算法</label>
+        <select id="modelSelect">
+            <option value="random_forest">隨機森林 Random Forest</option>
+            <option value="logistic_regression">邏輯迴歸 Logistic Regression</option>
+        </select>
+        <p class="hint">按下按鈕後，系統會切分訓練 / 測試集、以 5-fold 交叉驗證搜尋最佳超參數，最後用 <code>joblib</code> 儲存模型。</p>
+
+        <button id="trainBtn" onclick="startTrain()">開始訓練</button>
+
+        <div id="status"></div>
+    </div>
+
+    <div class="card" id="currentModelCard">
+        <h3>目前模型狀態</h3>
+        <div id="currentModel">載入中…</div>
+    </div>
+
+    <div class="card" id="resultCard" style="display:none;">
+        <h3>訓練結果</h3>
+
+        <h4>評估指標</h4>
+        <div class="metrics" id="metrics"></div>
+
+        <h4 style="margin-top:20px;">最佳超參數 (Best Hyperparameters)</h4>
+        <table id="paramsTable"></table>
+
+        <h4 style="margin-top:20px;">混淆矩陣 (Confusion Matrix)</h4>
+        <div id="confusionMatrix"></div>
+
+        <h4 style="margin-top:20px;">特徵重要度 (Feature Importances)</h4>
+        <table id="importanceTable"></table>
+    </div>
+
+    <script>
+        // 頁面載入時，先查詢目前是否已有訓練好的模型
+        loadModelStatus();
+
+        async function loadModelStatus() {
+            const res = await fetch("/api/ml/model");
+            const data = await res.json();
+            const box = document.getElementById("currentModel");
+            if (!data.trained) {
+                box.innerHTML = "<span style='color:#b71c1c'>尚未訓練任何模型。</span>";
+                return;
+            }
+            const m = data.meta;
+            box.innerHTML = `
+                <p>演算法：<b>${m.model_name}</b>　|　訓練時間：${m.trained_at}</p>
+                <p>測試集準確率：<b>${(m.metrics.test_accuracy * 100).toFixed(1)}%</b>　|
+                   交叉驗證準確率：<b>${(m.metrics.cv_best_accuracy * 100).toFixed(1)}%</b></p>`;
+            // 也把完整結果顯示出來
+            renderResult(m);
+        }
+
+        async function startTrain() {
+            const btn = document.getElementById("trainBtn");
+            const status = document.getElementById("status");
+            const modelName = document.getElementById("modelSelect").value;
+
+            // 視覺回饋：訓練中
+            btn.disabled = true;
+            status.className = "running";
+            status.innerHTML = '<span class="spinner"></span>模型訓練中，正在搜尋最佳超參數，請稍候…';
+
+            try {
+                const res = await fetch("/api/ml/train", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ model_name: modelName })
+                });
+                const data = await res.json();
+
+                if (!res.ok) {
+                    status.className = "error";
+                    status.textContent = "訓練失敗：" + (data.error || "未知錯誤");
+                    return;
+                }
+
+                // 視覺回饋：完成
+                const m = data.meta;
+                status.className = "done";
+                status.innerHTML =
+                    `✅ 訓練完成！耗時 ${m.elapsed_seconds} 秒，模型已儲存到 <code>../models/</code>。` +
+                    `　測試集準確率 <b>${(m.metrics.test_accuracy * 100).toFixed(1)}%</b>。`;
+
+                renderResult(m);
+                loadModelStatus();
+            } catch (err) {
+                status.className = "error";
+                status.textContent = "發生錯誤：" + err;
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        function renderResult(m) {
+            document.getElementById("resultCard").style.display = "block";
+
+            // 評估指標
+            const metrics = m.metrics;
+            document.getElementById("metrics").innerHTML = `
+                ${metricBox("測試集準確率", metrics.test_accuracy)}
+                ${metricBox("交叉驗證準確率", metrics.cv_best_accuracy)}
+                ${metricBox("精確率 Precision", metrics.precision)}
+                ${metricBox("召回率 Recall", metrics.recall)}
+                ${metricBox("F1 分數", metrics.f1)}`;
+
+            // 最佳超參數
+            let ph = "<tr><th>超參數</th><th>最佳值</th></tr>";
+            for (const [k, v] of Object.entries(m.best_params)) {
+                ph += `<tr><td><code>${k}</code></td><td>${v}</td></tr>`;
+            }
+            document.getElementById("paramsTable").innerHTML = ph;
+
+            // 混淆矩陣
+            const cm = m.confusion_matrix; // [[TN, FP],[FN, TP]]
+            document.getElementById("confusionMatrix").innerHTML = `
+                <div class="cm">
+                    <div class="lab"></div><div class="lab">預測未生還</div><div class="lab">預測生還</div>
+                    <div class="lab">實際未生還</div><div class="cell">${cm[0][0]}</div><div class="cell">${cm[0][1]}</div>
+                    <div class="lab">實際生還</div><div class="cell">${cm[1][0]}</div><div class="cell">${cm[1][1]}</div>
+                </div>`;
+
+            // 特徵重要度
+            const imp = m.feature_importances || [];
+            if (imp.length === 0) {
+                document.getElementById("importanceTable").innerHTML =
+                    "<tr><td>此模型不提供特徵重要度 (例如邏輯迴歸)。</td></tr>";
+            } else {
+                const max = imp[0].importance || 1;
+                let ih = "<tr><th>特徵</th><th>重要度</th><th style='width:40%'></th></tr>";
+                for (const f of imp) {
+                    const pct = (f.importance / max * 100).toFixed(0);
+                    ih += `<tr><td><code>${f.feature}</code></td><td>${f.importance}</td>
+                           <td><div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div></td></tr>`;
+                }
+                document.getElementById("importanceTable").innerHTML = ih;
+            }
+        }
+
+        function metricBox(name, value) {
+            return `<div class="metric"><div class="value">${(value * 100).toFixed(1)}%</div><div class="name">${name}</div></div>`;
+        }
+    </script>
+</body>
+
+</html>

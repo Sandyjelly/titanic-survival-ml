@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>生存預測 - Titanic</title>
+    <style>
+        body { font-family: Arial, "Microsoft JhengHei", sans-serif; margin: 30px; color: #222; }
+        h1 { margin-bottom: 6px; }
+        .navbar { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 24px; padding-bottom: 14px; border-bottom: 2px solid #eee; }
+        .navbar a { padding: 8px 14px; background: #f2f2f2; border-radius: 6px; color: #333; text-decoration: none; font-size: 14px; }
+        .navbar a.active { background: #1565c0; color: #fff; }
+        .layout { display: flex; flex-wrap: wrap; gap: 20px; }
+        .card { border: 1px solid #e0e0e0; border-radius: 10px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,.05); flex: 1; min-width: 320px; }
+        label { display: block; margin: 10px 0 4px; font-weight: bold; font-size: 14px; }
+        input, select { padding: 8px; width: 100%; box-sizing: border-box; border: 1px solid #ccc; border-radius: 6px; }
+        button { margin-top: 18px; padding: 11px 24px; font-size: 15px; border: none; border-radius: 8px; background: #1565c0; color: #fff; cursor: pointer; }
+        .hint { color: #666; font-size: 13px; }
+        .warn { color: #b71c1c; font-size: 14px; }
+
+        /* 單筆預測結果 */
+        #single-result { display: none; margin-top: 18px; padding: 18px; border-radius: 10px; text-align: center; }
+        #single-result.survived { background: #e8f5e9; border: 2px solid #66bb6a; }
+        #single-result.died { background: #ffebee; border: 2px solid #ef5350; }
+        #single-result .verdict { font-size: 24px; font-weight: bold; }
+        #single-result .prob { font-size: 15px; color: #444; margin-top: 6px; }
+        .gauge { margin: 14px auto 0; width: 100%; max-width: 320px; }
+        .gauge-track { background: #eee; border-radius: 10px; height: 20px; overflow: hidden; }
+        .gauge-fill { height: 100%; background: linear-gradient(90deg,#ef5350,#ffa726,#66bb6a); }
+
+        table { border-collapse: collapse; width: 100%; margin-top: 12px; font-size: 13px; }
+        th, td { border: 1px solid #ddd; padding: 6px 8px; text-align: left; }
+        th { background: #f5f5f5; position: sticky; top: 0; }
+        .tag { padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: bold; }
+        .tag.s { background: #c8e6c9; color: #1b5e20; }
+        .tag.d { background: #ffcdd2; color: #b71c1c; }
+        .scroll { max-height: 420px; overflow: auto; margin-top: 10px; }
+        .summary { margin-top: 10px; font-size: 14px; }
+    </style>
+</head>
+
+<body>
+    <h1>生存預測</h1>
+    <p class="hint">使用訓練好的模型，預測乘客是否生還，並輸出「生還機率」。支援單筆輸入與 CSV 批次上傳。</p>
+
+    <nav class="navbar">
+        <a href="/">乘客資料 (CRUD)</a>
+        <a href="/ml/eda">資料分析視覺化</a>
+        <a href="/ml/train">模型訓練</a>
+        <a href="/ml/predict" class="active">生存預測</a>
+    </nav>
+
+    <div id="noModel" class="warn" style="display:none; margin-bottom:16px;">
+        ⚠️ 尚未訓練模型，請先到 <a href="/ml/train">模型訓練</a> 頁面完成訓練。
+    </div>
+
+    <div class="layout">
+        <!-- 單筆預測 -->
+        <div class="card">
+            <h3>單筆預測</h3>
+            <form id="predictForm">
+                <label>Name (姓名，用於擷取稱謂 Title)</label>
+                <input name="Name" value="Braund, Mr. Owen Harris">
+
+                <label>Pclass 艙等</label>
+                <select name="Pclass"><option value="1">1 等艙</option><option value="2">2 等艙</option><option value="3" selected>3 等艙</option></select>
+
+                <label>Sex 性別</label>
+                <select name="Sex"><option value="male" selected>male</option><option value="female">female</option></select>
+
+                <label>Age 年齡</label>
+                <input name="Age" type="number" step="0.5" value="22">
+
+                <label>SibSp 同行手足/配偶數</label>
+                <input name="SibSp" type="number" min="0" value="1">
+
+                <label>Parch 同行父母/子女數</label>
+                <input name="Parch" type="number" min="0" value="0">
+
+                <label>Fare 票價</label>
+                <input name="Fare" type="number" step="0.01" min="0" value="7.25">
+
+                <label>Embarked 登船港口</label>
+                <select name="Embarked"><option value="S" selected>S 南安普敦</option><option value="C">C 瑟堡</option><option value="Q">Q 皇后鎮</option></select>
+
+                <button type="submit">預測</button>
+            </form>
+
+            <div id="single-result">
+                <div class="verdict"></div>
+                <div class="prob"></div>
+                <div class="gauge"><div class="gauge-track"><div class="gauge-fill"></div></div></div>
+            </div>
+        </div>
+
+        <!-- CSV 批次預測 -->
+        <div class="card">
+            <h3>CSV 批次預測</h3>
+            <p class="hint">上傳含有 <code>Name, Pclass, Sex, Age, SibSp, Parch, Fare, Embarked</code> 欄位的 CSV，
+               系統會對每一列預測並附上生還機率。可直接使用專案的 <code>titanic.csv</code> 測試。</p>
+            <input type="file" id="csvFile" accept=".csv">
+            <button onclick="predictCsv()">上傳並批次預測</button>
+            <button onclick="downloadResult()" id="dlBtn" style="display:none; background:#2e7d32;">下載預測結果 CSV</button>
+
+            <div class="summary" id="csvSummary"></div>
+            <div class="scroll"><table id="csvTable"></table></div>
+        </div>
+    </div>
+
+    <script>
+        let lastRows = null; // 保存批次結果供下載
+
+        // 檢查是否已有模型
+        checkModel();
+        async function checkModel() {
+            const res = await fetch("/api/ml/model");
+            const data = await res.json();
+            if (!data.trained) document.getElementById("noModel").style.display = "block";
+        }
+
+        // 單筆預測
+        document.getElementById("predictForm").addEventListener("submit", async function (e) {
+            e.preventDefault();
+            const data = Object.fromEntries(new FormData(e.target).entries());
+
+            const res = await fetch("/api/ml/predict", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(data)
+            });
+            const out = await res.json();
+
+            const box = document.getElementById("single-result");
+            if (!res.ok) { alert(out.error || "預測失敗"); return; }
+
+            const r = out.result;
+            const prob = (r.survival_probability * 100).toFixed(1);
+            box.className = r.survived ? "survived" : "died";
+            box.style.display = "block";
+            box.querySelector(".verdict").textContent = r.survived ? "🟢 預測：生還" : "🔴 預測：未生還";
+            box.querySelector(".prob").textContent = `生還機率：${prob}%`;
+            box.querySelector(".gauge-fill").style.width = prob + "%";
+        });
+
+        // CSV 批次預測
+        async function predictCsv() {
+            const fileInput = document.getElementById("csvFile");
+            if (!fileInput.files.length) { alert("請先選擇 CSV 檔案"); return; }
+
+            const fd = new FormData();
+            fd.append("file", fileInput.files[0]);
+
+            const res = await fetch("/api/ml/predict_csv", { method: "POST", body: fd });
+            const out = await res.json();
+            if (!res.ok) { alert(out.error || "批次預測失敗"); return; }
+
+            lastRows = out.items;
+            document.getElementById("csvSummary").innerHTML =
+                `共 <b>${out.count}</b> 筆，預測生還 <b style="color:#2e7d32">${out.survived_count}</b> 筆，` +
+                `未生還 <b style="color:#b71c1c">${out.count - out.survived_count}</b> 筆。`;
+            document.getElementById("dlBtn").style.display = "inline-block";
+            renderCsvTable(out.items);
+        }
+
+        function renderCsvTable(items) {
+            if (!items.length) return;
+            const showCols = ["PassengerId", "Name", "Pclass", "Sex", "Age", "Fare"];
+            const cols = showCols.filter(c => c in items[0]);
+            let html = "<tr>" + cols.map(c => `<th>${c}</th>`).join("") +
+                       "<th>預測</th><th>生還機率</th></tr>";
+            for (const it of items) {
+                const prob = (it.survival_probability * 100).toFixed(1);
+                const tag = it.survived ? '<span class="tag s">生還</span>' : '<span class="tag d">未生還</span>';
+                html += "<tr>" + cols.map(c => `<td>${it[c] ?? ""}</td>`).join("") +
+                        `<td>${tag}</td><td>${prob}%</td></tr>`;
+            }
+            document.getElementById("csvTable").innerHTML = html;
+        }
+
+        // 將批次結果下載成 CSV
+        function downloadResult() {
+            if (!lastRows) return;
+            const cols = Object.keys(lastRows[0]);
+            const esc = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+            let csv = cols.join(",") + "\n";
+            for (const row of lastRows) csv += cols.map(c => esc(row[c])).join(",") + "\n";
+
+            const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8;" });
+            const a = document.createElement("a");
+            a.href = URL.createObjectURL(blob);
+            a.download = "titanic_predictions.csv";
+            a.click();
+        }
+    </script>
+</body>
+
+</html>

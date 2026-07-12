@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>資料分析視覺化 - Titanic</title>
+    <style>
+        body { font-family: Arial, "Microsoft JhengHei", sans-serif; margin: 30px; color: #222; background: #fafafa; }
+        h1 { margin-bottom: 6px; }
+        .navbar { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 24px; padding-bottom: 14px; border-bottom: 2px solid #eee; }
+        .navbar a { padding: 8px 14px; background: #f2f2f2; border-radius: 6px; color: #333; text-decoration: none; font-size: 14px; }
+        .navbar a.active { background: #1565c0; color: #fff; }
+        .hint { color: #666; font-size: 13px; }
+
+        .kpis { display: flex; flex-wrap: wrap; gap: 16px; margin: 20px 0; }
+        .kpi { flex: 1; min-width: 150px; background: #fff; border: 1px solid #e0e0e0; border-radius: 10px; padding: 18px; text-align: center; }
+        .kpi .v { font-size: 30px; font-weight: bold; color: #1565c0; }
+        .kpi .l { font-size: 13px; color: #555; margin-top: 4px; }
+
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 20px; }
+        .chart-card { background: #fff; border: 1px solid #e0e0e0; border-radius: 10px; padding: 18px 20px; }
+        .chart-card h3 { margin: 0 0 4px; font-size: 16px; }
+        .chart-card .sub { font-size: 12px; color: #888; margin-bottom: 14px; }
+
+        .row { display: flex; align-items: center; margin-bottom: 12px; gap: 10px; }
+        .row .label { width: 90px; font-size: 13px; text-align: right; flex-shrink: 0; }
+        .row .track { flex: 1; background: #eef1f4; border-radius: 5px; height: 22px; position: relative; }
+        .row .fill { height: 100%; border-radius: 5px; background: #42a5f5; display: flex; align-items: center;
+                     justify-content: flex-end; color: #fff; font-size: 12px; padding-right: 6px; box-sizing: border-box; min-width: 30px; }
+        .row .cnt { width: 70px; font-size: 12px; color: #777; flex-shrink: 0; }
+
+        .legend { font-size: 12px; color: #666; margin-top: 6px; }
+        .insight { background: #fff8e1; border-left: 4px solid #ffca28; padding: 12px 16px; border-radius: 6px; margin: 20px 0; font-size: 14px; }
+    </style>
+</head>
+
+<body>
+    <h1>資料分析視覺化 (EDA)</h1>
+    <p class="hint">探索 Titanic 資料集中，哪些因素與「生還與否」最相關。長條顏色越綠代表生還率越高。</p>
+
+    <nav class="navbar">
+        <a href="/">乘客資料 (CRUD)</a>
+        <a href="/ml/eda" class="active">資料分析視覺化</a>
+        <a href="/ml/train">模型訓練</a>
+        <a href="/ml/predict">生存預測</a>
+    </nav>
+
+    <div class="kpis" id="kpis"></div>
+
+    <div class="insight" id="insight"></div>
+
+    <div class="grid" id="charts"></div>
+
+    <script>
+        loadEda();
+
+        async function loadEda() {
+            const res = await fetch("/api/ml/eda");
+            const data = await res.json();
+            if (!res.ok) { document.body.innerHTML += `<p style="color:red">${data.error}</p>`; return; }
+            const s = data.summary;
+
+            // KPI 卡片
+            document.getElementById("kpis").innerHTML = `
+                ${kpi(s.total, "總乘客數")}
+                ${kpi(s.survived, "生還人數")}
+                ${kpi(s.died, "罹難人數")}
+                ${kpi(s.overall_survival_rate + "%", "整體生還率")}`;
+
+            // 洞察摘要
+            const female = s.by_sex.find(x => x.label === "female");
+            const male = s.by_sex.find(x => x.label === "male");
+            const p1 = s.by_pclass.find(x => x.label === "1");
+            const p3 = s.by_pclass.find(x => x.label === "3");
+            document.getElementById("insight").innerHTML =
+                `💡 <b>關鍵洞察：</b>女性生還率 <b>${female ? female.survival_rate : "-"}%</b> 遠高於男性 ` +
+                `<b>${male ? male.survival_rate : "-"}%</b>，印證了「婦孺優先」原則；` +
+                `頭等艙生還率 <b>${p1 ? p1.survival_rate : "-"}%</b> 也明顯高於三等艙 <b>${p3 ? p3.survival_rate : "-"}%</b>，` +
+                `反映社會階級與獲救機會的關聯。`;
+
+            // 各分組圖表
+            const charts = document.getElementById("charts");
+            charts.innerHTML = "";
+            charts.appendChild(chartCard("性別 vs 生還率", "婦孺優先原則的驗證", s.by_sex));
+            charts.appendChild(chartCard("艙等 (Pclass) vs 生還率", "社會階級與資源分配", s.by_pclass));
+            charts.appendChild(chartCard("年齡層 vs 生還率", "不同年齡層的生存差異", s.by_age_group));
+            charts.appendChild(chartCard("家庭人數 vs 生還率", "獨行 vs 攜家帶眷", s.by_family_size));
+            charts.appendChild(chartCard("登船港口 vs 生還率", "C=瑟堡 Q=皇后鎮 S=南安普敦", s.by_embarked));
+            charts.appendChild(chartCard("票價區間 vs 生還率", "票價高低與生還機率", s.by_fare_group));
+        }
+
+        function kpi(v, l) {
+            return `<div class="kpi"><div class="v">${v}</div><div class="l">${l}</div></div>`;
+        }
+
+        // 依生還率把顏色從紅 -> 黃 -> 綠 漸變
+        function rateColor(rate) {
+            const r = rate / 100;
+            const hue = r * 120; // 0=紅, 120=綠
+            return `hsl(${hue}, 65%, 48%)`;
+        }
+
+        function chartCard(title, sub, items) {
+            const card = document.createElement("div");
+            card.className = "chart-card";
+            let rows = "";
+            for (const it of items) {
+                rows += `
+                    <div class="row">
+                        <div class="label">${it.label}</div>
+                        <div class="track">
+                            <div class="fill" style="width:${Math.max(it.survival_rate, 4)}%; background:${rateColor(it.survival_rate)}">
+                                ${it.survival_rate}%
+                            </div>
+                        </div>
+                        <div class="cnt">${it.count} 人</div>
+                    </div>`;
+            }
+            card.innerHTML = `<h3>${title}</h3><div class="sub">${sub}</div>${rows}
+                              <div class="legend">長條長度 = 生還率；右側為該組人數</div>`;
+            return card;
+        }
+    </script>
+</body>
+
+</html>
