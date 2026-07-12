@@ -1,6 +1,9 @@
 import sqlite3
 from flask import Flask, jsonify, request, render_template
 
+# 匯入機器學習核心模組 (訓練 / 預測 / EDA)
+import ml
+
 app = Flask(__name__)
 
 # ============================================================
@@ -43,6 +46,21 @@ def new_passenger_page():
 @app.route("/passengers/<int:passenger_id>/edit")
 def edit_passenger_page(passenger_id):
     return render_template("edit.html", passenger_id=passenger_id)
+
+# 機器學習：模型訓練頁面
+@app.route("/ml/train")
+def ml_train_page():
+    return render_template("train.html")
+
+# 機器學習：生存預測頁面 (單筆 + CSV 批次)
+@app.route("/ml/predict")
+def ml_predict_page():
+    return render_template("predict.html")
+
+# 資料分析視覺化 (EDA) 頁面
+@app.route("/ml/eda")
+def ml_eda_page():
+    return render_template("eda.html")
 
 
 # ============================================================
@@ -299,7 +317,114 @@ def delete_passenger(passenger_id):
 
 
 # ============================================================
-# 9. 啟動 Flask
+# 9. 機器學習 API：模型狀態
+# GET /api/ml/model
+# ============================================================
+
+@app.route("/api/ml/model", methods=["GET"])
+def ml_model_status():
+    """回傳目前是否已有訓練好的模型，以及它的中繼資料 (metadata)。"""
+    if not ml.model_exists():
+        return jsonify({"trained": False, "meta": None}), 200
+    return jsonify({"trained": True, "meta": ml.load_meta()}), 200
+
+
+# ============================================================
+# 10. 機器學習 API：一鍵訓練 (含超參數調整)
+# POST /api/ml/train   body: { "model_name": "random_forest" }
+# ============================================================
+
+@app.route("/api/ml/train", methods=["POST"])
+def ml_train():
+    """
+    使用 SQLite 中的 titanic 資料訓練模型。
+    透過 GridSearchCV 自動調整超參數，訓練完成後用 joblib 存到 ../models/。
+    回傳最佳超參數與各項評估指標。
+    """
+    data = request.get_json(silent=True) or {}
+    model_name = data.get("model_name", "random_forest")
+
+    try:
+        meta = ml.train_model(model_name=model_name)
+    except Exception as e:
+        return jsonify({"error": f"訓練失敗：{e}"}), 500
+
+    return jsonify({"message": "trained", "meta": meta}), 200
+
+
+# ============================================================
+# 11. 機器學習 API：單筆生存預測
+# POST /api/ml/predict  body: 單一乘客的欄位資料
+# ============================================================
+
+@app.route("/api/ml/predict", methods=["POST"])
+def ml_predict():
+    """對單一乘客進行預測，回傳「是否生還」與「生還機率」。"""
+    data = request.get_json(silent=True)
+    if not data:
+        return jsonify({"error": "請提供乘客資料 (JSON)"}), 400
+
+    try:
+        result = ml.predict_single(data)
+    except FileNotFoundError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        return jsonify({"error": f"預測失敗：{e}"}), 500
+
+    return jsonify({"message": "ok", "result": result}), 200
+
+
+# ============================================================
+# 12. 機器學習 API：CSV 批次預測
+# POST /api/ml/predict_csv   form-data: file=<csv 檔>
+# ============================================================
+
+@app.route("/api/ml/predict_csv", methods=["POST"])
+def ml_predict_csv():
+    """
+    接收上傳的 CSV 檔，對每一列乘客進行預測，
+    回傳每列的原始資料加上「是否生還」與「生還機率」。
+    """
+    if "file" not in request.files:
+        return jsonify({"error": "請上傳 CSV 檔案 (欄位名稱 file)"}), 400
+
+    file = request.files["file"]
+    if file.filename == "":
+        return jsonify({"error": "沒有選擇檔案"}), 400
+
+    try:
+        rows = ml.predict_csv(file.stream)
+    except FileNotFoundError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        return jsonify({"error": f"CSV 預測失敗：{e}"}), 500
+
+    survived_count = sum(1 for r in rows if r["survived"])
+    return jsonify({
+        "message": "ok",
+        "count": len(rows),
+        "survived_count": survived_count,
+        "items": rows,
+    }), 200
+
+
+# ============================================================
+# 13. 機器學習 API：資料分析視覺化 (EDA) 彙總
+# GET /api/ml/eda
+# ============================================================
+
+@app.route("/api/ml/eda", methods=["GET"])
+def ml_eda():
+    """回傳資料視覺化所需的彙總統計 (依性別、艙等、年齡層等分組)。"""
+    try:
+        summary = ml.get_eda_summary()
+    except Exception as e:
+        return jsonify({"error": f"讀取資料失敗：{e}"}), 500
+    return jsonify({"message": "ok", "summary": summary}), 200
+
+
+# ============================================================
+# 14. 啟動 Flask
 # ============================================================
 
 if __name__ == "__main__":
