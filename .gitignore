@@ -1,0 +1,11 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# SQLite 資料庫 (由 init_db.py 自動重建，不需版控)
+*.db
+
+# 保留 models 資料夾，但忽略暫存
+titanic_restful_project/.claude/
